@@ -1,7 +1,64 @@
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
+import 'package:pretty_dio_logger/pretty_dio_logger.dart';
+import 'package:get_it/get_it.dart';
+
+final getIt = GetIt.instance;
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  setupDependencies();
   runApp(const NotesApp());
+}
+
+class TokenStorage {
+  String _token = '';
+
+  String get token => _token;
+
+  void setToken(String value) {
+    _token = value;
+  }
+}
+
+class AuthInterceptor extends InterceptorsWrapper {
+  final String Function() getToken;
+
+  AuthInterceptor(this.getToken);
+
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    final token = getToken();
+    if (token.isNotEmpty) {
+      options.headers['Authorization'] = 'Bearer $token';
+    }
+    handler.next(options);
+  }
+}
+
+void setupDependencies() {
+  getIt.registerLazySingleton<TokenStorage>(() => TokenStorage());
+
+  getIt.registerLazySingleton<Dio>(() {
+    final dio = Dio(BaseOptions(
+      baseUrl: 'https://jsonplaceholder.typicode.com',
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 20),
+    ));
+
+    dio.interceptors.add(AuthInterceptor(() => getIt<TokenStorage>().token));
+    dio.interceptors.add(PrettyDioLogger(
+      requestHeader: true,
+      requestBody: true,
+      responseBody: true,
+      responseHeader: false,
+      error: true,
+      compact: true,
+      maxWidth: 90,
+    ));
+
+    return dio;
+  });
 }
 
 class NotesApp extends StatelessWidget {
@@ -14,7 +71,9 @@ class NotesApp extends StatelessWidget {
       title: 'Заметки',
       theme: ThemeData(
         scaffoldBackgroundColor: Colors.white,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF5A55EE)),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF5A55EE),
+        ),
         useMaterial3: true,
       ),
       home: const NotesScreen(),
@@ -42,6 +101,22 @@ class _NotesScreenState extends State<NotesScreen> {
 
   int? _editingIndex;
 
+  @override
+  void initState() {
+    super.initState();
+    _testApi();
+  }
+
+  Future<void> _testApi() async {
+    final dio = getIt<Dio>();
+    try {
+      final response = await dio.get('/posts/1');
+      debugPrint('API OK: ${response.data}');
+    } catch (e) {
+      debugPrint('API ERROR: $e');
+    }
+  }
+
   void _saveNote() {
     final String text = _controller.text.trim();
     if (text.isEmpty) return;
@@ -60,6 +135,7 @@ class _NotesScreenState extends State<NotesScreen> {
   void _deleteNote(int index) {
     setState(() {
       _notes.removeAt(index);
+
       if (_editingIndex == index) {
         _editingIndex = null;
         _controller.clear();
@@ -85,13 +161,17 @@ class _NotesScreenState extends State<NotesScreen> {
 
   void _viewNote(int index) {
     final note = _notes[index];
+
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
         title: Row(
           children: [
             if (note.isImportant) ...[
-              const Text('⭐️', style: TextStyle(fontSize: 20)),
+              const Text(
+                '⭐️',
+                style: TextStyle(fontSize: 20),
+              ),
               const SizedBox(width: 8),
             ],
             const Expanded(
@@ -105,7 +185,10 @@ class _NotesScreenState extends State<NotesScreen> {
         content: SingleChildScrollView(
           child: Text(
             note.text,
-            style: const TextStyle(fontSize: 16, height: 1.4),
+            style: const TextStyle(
+              fontSize: 16,
+              height: 1.4,
+            ),
           ),
         ),
         actions: [
@@ -175,14 +258,18 @@ class _NotesScreenState extends State<NotesScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF5A55EE),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 16,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                       ),
                       elevation: 0,
                     ),
                     child: Text(
-                      _editingIndex == null ? 'Сохранить' : 'Обновить',
+                      _editingIndex == null
+                          ? 'Сохранить'
+                          : 'Обновить',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -217,7 +304,10 @@ class _NotesScreenState extends State<NotesScreen> {
                   ? const Center(
                       child: Text(
                         'Пока нет заметок',
-                        style: TextStyle(fontSize: 16, color: Colors.grey),
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: Colors.grey,
+                        ),
                       ),
                     )
                   : ListView.separated(
@@ -229,7 +319,7 @@ class _NotesScreenState extends State<NotesScreen> {
                         final isEditing = _editingIndex == index;
 
                         return Dismissible(
-                          key: ValueKey('note_$index'),
+                          key: ObjectKey(note),
                           direction: DismissDirection.horizontal,
                           background: _buildSwipeBackground(
                             alignment: Alignment.centerLeft,
@@ -244,17 +334,24 @@ class _NotesScreenState extends State<NotesScreen> {
                             label: 'Удалить',
                           ),
                           confirmDismiss: (direction) async {
-                            if (direction == DismissDirection.endToStart) {
+                            if (direction ==
+                                DismissDirection.endToStart) {
                               return true;
-                            } else {
-                              return note.isImportant;
                             }
+
+                            if (direction ==
+                                DismissDirection.startToEnd) {
+                              if (note.isImportant) {
+                                _resetImportant(index);
+                              }
+                            }
+
+                            return false;
                           },
                           onDismissed: (direction) {
-                            if (direction == DismissDirection.endToStart) {
+                            if (direction ==
+                                DismissDirection.endToStart) {
                               _deleteNote(index);
-                            } else {
-                              _resetImportant(index);
                             }
                           },
                           child: GestureDetector(
@@ -279,7 +376,8 @@ class _NotesScreenState extends State<NotesScreen> {
                                 ),
                               ),
                               child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.start,
                                 children: [
                                   if (note.isImportant) ...[
                                     const Text(
